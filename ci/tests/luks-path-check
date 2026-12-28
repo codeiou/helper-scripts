@@ -1,0 +1,96 @@
+#!/bin/bash
+
+## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## See the file COPYING for copying conditions.
+
+## AI-Assisted
+
+## Test 'luks-path-check' with a simulated LVM on LUKS stack. Run it from the
+## repository root.
+
+set -o errexit
+set -o nounset
+set -o pipefail
+set -o errtrace
+shopt -s inherit_errexit
+shopt -s shift_verbose
+export LC_ALL=C
+export HELPER_SCRIPTS_PATH="${PWD}"
+export PYTHONPATH="${PWD}/usr/lib/python3/dist-packages"
+
+# shellcheck source=../../usr/libexec/helper-scripts/log_run_die.sh
+source "${HELPER_SCRIPTS_PATH}"/usr/libexec/helper-scripts/log_run_die.sh
+
+## The logical volume 'dm-1' is on 'dm-0', which is on the LUKS device 'vda2'.
+## The functions are exported, so 'luks-path-check' calls them instead of the
+## real commands.
+# shellcheck disable=SC2317
+check_path() (
+  local mapping_uuid
+
+  mapping_uuid="${1}"
+
+  findmnt() {
+    printf '%s\n' '/dev/mapper/example-root'
+  }
+
+  readlink() {
+    printf '%s\n' '/dev/dm-1'
+  }
+
+  find() {
+    case "${1}" in
+      '/sys/block/dm-1/slaves')
+        printf '%s\n' "${1}/dm-0"
+        ;;
+      '/sys/block/dm-0/slaves')
+        printf '%s\n' "${1}/vda2"
+        ;;
+    esac
+  }
+
+  blkid() {
+    case "${!#}" in
+      '/dev/dm-0')
+        printf '%s\n' 'LVM2_member'
+        ;;
+      '/dev/vda2')
+        printf '%s\n' 'crypto_LUKS'
+        ;;
+    esac
+  }
+
+  cat() {
+    [[ "${!#}" == '/sys/block/dm-0/dm/uuid' ]] || return 1
+    printf '%s\n' "${mapping_uuid}"
+  }
+
+  ## The simulated block devices do not exist.
+  function [ {
+    if [[ "${1}" == '-b' ]]; then
+      [[ "${2}" == '/dev/dm-0' || "${2}" == '/dev/vda2' ]]
+    else
+      builtin [ "${@}"
+    fi
+  }
+
+  export mapping_uuid
+  export -f findmnt readlink find blkid cat [
+  ./usr/bin/luks-path-check /example/swapfile
+)
+
+expect_status() {
+  local actual output
+
+  actual=0
+  output="$(check_path "${1}" 2>&1)" || actual=$?
+  if ! [ "${actual}" = "${2}" ]; then
+    die 1 "UUID of 'dm-0' is '${1}': expected exit status '${2}', got '${actual}'. ${output}"
+  fi
+}
+
+expect_status 'CRYPT-LUKS2-0123456789abcdef0123456789abcdef-example_crypt' 0
+expect_status 'CRYPT-LUKS1-0123456789abcdef0123456789abcdef-example_crypt' 0
+## A linear mapping made with 'dmsetup create' has no UUID.
+expect_status '' 1
+expect_status 'CRYPT-PLAIN-example_crypt' 1

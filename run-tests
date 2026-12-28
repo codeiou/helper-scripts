@@ -116,4 +116,5 @@ git clone git@github.com:nickboucher/trojan-source.git" >&2
 fi
 
 cd -- "${git_toplevel}"
+./ci/tests/luks-path-check
 ./unicode-testscript
